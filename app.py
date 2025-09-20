@@ -11,7 +11,8 @@ class CNNMambaClassifier(nn.Module):
     def __init__(self, num_classes, cnn_backbone='resnet50', mamba_dim=256, mamba_layers=2):
         super().__init__()
         if cnn_backbone == 'resnet50':
-            self.cnn = models.resnet50(weights=models.ResNet50_Weights.DEFAULT)
+            # ✅ No pretrained weights (avoid downloading 98 MB checkpoint)
+            self.cnn = models.resnet50(weights=None)
             self.cnn = nn.Sequential(*list(self.cnn.children())[:-2])
             cnn_out_channels = 2048
         else:
@@ -38,17 +39,20 @@ class CNNMambaClassifier(nn.Module):
 # ===== FastAPI App =====
 app = FastAPI()
 
-# Load model
 device = torch.device("cpu")
 
-# ⚠️ Set your dataset classes here (e.g. 2, 10, etc.)
+# ⚠️ Update with actual number of classes from training
 NUM_CLASSES = 2  
 
-model = CNNMambaClassifier(num_classes=NUM_CLASSES)
-model.load_state_dict(torch.load("model.pth", map_location=device))
+model = CNNMambaClassifier(num_classes=NUM_CLASSES, cnn_backbone='resnet50')
+state_dict = torch.load("model.pth", map_location=device)
+
+# ✅ Load in half precision to save memory
+model.load_state_dict(state_dict)
+model = model.half()
 model.eval()
 
-# Preprocessing pipeline
+# Preprocessing pipeline (convert to float16 later)
 transform = transforms.Compose([
     transforms.Resize(256),
     transforms.CenterCrop(224),
@@ -58,12 +62,12 @@ transform = transforms.Compose([
 
 @app.get("/")
 def home():
-    return {"message": "✅ Mamba model is running on Render!"}
+    return {"message": "✅ Mamba ResNet50 model running on Render!"}
 
 @app.post("/predict")
 async def predict(file: UploadFile):
     image = Image.open(file.file).convert("RGB")
-    img_tensor = transform(image).unsqueeze(0)
+    img_tensor = transform(image).unsqueeze(0).half()  # ✅ cast input to float16
 
     with torch.no_grad():
         outputs = model(img_tensor)
